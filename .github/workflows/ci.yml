@@ -1,0 +1,30 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "~> 1.9"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: terraform fmt -check -recursive
+      - run: terraform init
+      - run: terraform validate
+      - name: Start the local AWS emulator
+        run: |
+          pip install ministack==1.6.4
+          ministack -d
+          curl --fail --silent --output /dev/null --retry 20 --retry-connrefused --retry-delay 1 \
+            http://localhost:4566/_ministack/health
+      - run: terraform test

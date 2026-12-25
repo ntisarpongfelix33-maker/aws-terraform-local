@@ -1,0 +1,29 @@
+#!/bin/bash
+# Runs once, when the server first starts. Terraform fills in image and bucket.
+set -euo pipefail
+dnf install -y docker
+systemctl enable --now docker
+
+password=$(openssl rand -hex 16)
+url="postgresql://bonn:$password@database:5432/bonn"
+
+# Use the map data from S3 if it has been uploaded, otherwise the demo data.
+mkdir -p /srv/data
+aws s3 cp "s3://${bucket}/places.geojson" /srv/data/places.geojson || true
+file=data/sample_places.geojson
+if [ -f /srv/data/places.geojson ]; then file=/import/places.geojson; fi
+
+docker network create bonn
+docker run -d --name database --network bonn --restart unless-stopped \
+  -e POSTGRES_USER=bonn -e POSTGRES_PASSWORD="$password" -e POSTGRES_DB=bonn \
+  -v database:/var/lib/postgresql/data postgis/postgis:16-3.4
+
+# The database restarts once during setup, so try the load a few times.
+for attempt in 1 2 3 4 5; do
+  docker run --rm --network bonn -e DATABASE_URL="$url" -v /srv/data:/import:ro \
+    "${image}" python -m app.load "$file" && break
+  sleep 5
+done
+
+docker run -d --name api --network bonn --restart unless-stopped \
+  -e DATABASE_URL="$url" -p 80:8000 "${image}"
